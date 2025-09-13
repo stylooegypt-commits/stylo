@@ -1,0 +1,462 @@
+import { useState, useEffect } from "react";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "../convex/_generated/api";
+import { toast } from "sonner";
+import { Id } from "../convex/_generated/dataModel";
+import { 
+  
+  Plus, 
+  Search, 
+  FileText, 
+  Download, 
+  Printer,
+  Edit3,
+  Trash2,
+  Calendar,
+  CreditCard,
+  DollarSign,
+  User,
+  Receipt,
+  MoreVertical
+} from "lucide-react";
+import ExcelImport from "./ExcelImport";
+// If the file exists elsewhere, update the path accordingly, e.g.:
+// import ExcelImport from "../components/ExcelImport";
+// import { printElement } from "./lib/print";
+
+interface Expense {
+  _id: Id<"expenses">;
+  invoiceNumber: string;
+  date: string;
+  description: string;
+  spender: string;
+  amount: number;
+}
+
+export default function Expenses() {
+  const [searchTerm, setSearchTerm] = useState("");
+  const [showImport, setShowImport] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<Id<"expenses"> | null>(null);
+  // Shared action button class (consistent with InvoiceManager)
+  const actionBtnClass =
+    "flex items-center justify-end gap-2 w-full text-right px-4 py-2 text-sm rounded-xl transition-transform duration-150 transform hover:scale-105";
+  const expenses = useQuery(api.expenses.searchExpenses, { searchTerm }) || [];
+  const totals = useQuery(api.expenses.getExpensesTotals) || { totalAmount: 0 };
+  const addExpense = useMutation(api.expenses.addExpense);
+  const updateExpense = useMutation(api.expenses.updateExpense);
+  const deleteExpense = useMutation(api.expenses.deleteExpense);
+
+  const [formData, setFormData] = useState({
+    invoiceNumber: "",
+    date: new Date().toISOString().split('T')[0],
+    description: "",
+    spender: "",
+    amount: 0,
+  });
+
+  const [editingId, setEditingId] = useState<Id<"expenses"> | null>(null);
+  const [showForm, setShowForm] = useState(false);
+
+  useEffect(() => {
+    const onDocClick = () => setOpenMenuId(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMenuId(null); };
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    
+    if (!formData.invoiceNumber.trim()) {
+      toast.error("يرجى إدخال رقم الفاتورة");
+      return;
+    }
+
+    if (!formData.description.trim()) {
+      toast.error("يرجى إدخال البيان");
+      return;
+    }
+
+    if (!formData.spender.trim()) {
+      toast.error("يرجى إدخال اسم الصارف");
+      return;
+    }
+
+    if (formData.amount <= 0) {
+      toast.error("يرجى إدخال مبلغ صحيح");
+      return;
+    }
+
+    try {
+      if (editingId) {
+        await updateExpense({
+          id: editingId,
+          ...formData,
+        });
+        toast.success("تم تحديث المصروف بنجاح");
+        setEditingId(null);
+      } else {
+        await addExpense(formData);
+        toast.success("تم إضافة المصروف بنجاح");
+      }
+      
+      setFormData({
+        invoiceNumber: "",
+        date: new Date().toISOString().split('T')[0],
+        description: "",
+        spender: "",
+        amount: 0,
+      });
+      setShowForm(false);
+    } catch (error) {
+      console.error(error);
+      toast.error("حدث خطأ أثناء حفظ المصروف");
+    }
+  };
+
+  const handleEdit = (expense: Expense) => {
+    setFormData({
+      invoiceNumber: expense.invoiceNumber,
+      date: expense.date,
+      description: expense.description,
+      spender: expense.spender,
+      amount: expense.amount,
+    });
+    setEditingId(expense._id);
+    setShowForm(true);
+  };
+
+  const handleDelete = async (id: Id<"expenses">) => {
+    if (confirm("هل أنت متأكد من حذف هذا المصروف؟")) {
+      try {
+        await deleteExpense({ id });
+        toast.success("تم حذف المصروف بنجاح");
+      } catch (error) {
+        console.error(error);
+        toast.error("حدث خطأ أثناء حذف المصروف");
+      }
+    }
+  };
+
+  const exportToExcel = () => {
+    const headers = [
+      "رقم الفاتورة",
+      "التاريخ", 
+      "البيان",
+      "الصارف",
+      "المبلغ"
+    ];
+
+    const csvContent = [
+      headers.join(","),
+      ...expenses.map(expense => [
+        `"${expense.invoiceNumber}"`,
+        expense.date,
+        `"${expense.description}"`,
+        `"${expense.spender}"`,
+        expense.amount
+      ].join(","))
+    ].join("\n");
+
+    const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    const url = URL.createObjectURL(blob);
+    link.setAttribute("href", url);
+    link.setAttribute("download", `expenses_${new Date().toISOString().split('T')[0]}.csv`);
+    link.style.visibility = "hidden";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    
+    toast.success("تم تصدير البيانات بنجاح");
+  };
+
+  const handlePrint = () => {
+    window.print();
+  };
+
+  return (
+    <div className="space-y-8 pb-8">
+      {/* شريط البحث المحدث */}
+      <div className="bg-white/80 backdrop-blur-sm p-6 rounded-2xl shadow-xl print:hidden border border-white/20">
+        <div className="flex gap-4 items-center">
+          <div className="relative flex-1">
+            <Search className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
+            <input
+              type="text"
+              placeholder="البحث برقم الفاتورة، البيان، أو اسم الصارف..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pr-12 pl-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/90 backdrop-blur-sm shadow-sm"
+            />
+          </div>
+          <div className="flex items-center gap-2 bg-purple-50 px-4 py-3 rounded-xl border border-purple-200">
+            <CreditCard className="h-5 w-5 text-purple-600" />
+            <span className="text-sm font-semibold text-purple-700">
+              {expenses.length} نتيجة
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* أزرار التحكم المحدثة */}
+      <div className="flex flex-wrap gap-4 justify-between items-center print:hidden">
+        <div className="flex flex-wrap gap-3">
+          <button
+            onClick={() => setShowForm(!showForm)}
+            className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-purple-600 to-purple-700 text-white rounded-xl hover:from-purple-700 hover:to-purple-800 transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105"
+          >
+            <Plus className="h-5 w-5" />
+            {showForm ? "إخفاء النموذج" : "إضافة مصروف جديد"}
+          </button>
+          
+          <button
+            onClick={exportToExcel}
+            className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-green-600 to-green-700 text-white rounded-xl hover:from-green-700 hover:to-green-800 transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105"
+          >
+            <Download className="h-5 w-5" />
+            تصدير Excel
+          </button>
+          
+          <button
+            onClick={handlePrint}
+            className="flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-gray-600 to-gray-700 text-white rounded-xl hover:from-gray-700 hover:to-gray-800 transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105"
+          >
+            <Printer className="h-5 w-5" />
+            طباعة
+          </button>
+        </div>
+        
+        {/* إجمالي المبلغ المحدث */}
+        <div className="bg-gradient-to-r from-purple-50 to-purple-100 px-6 py-4 rounded-2xl border border-purple-200 shadow-lg">
+          <div className="flex items-center gap-2 mb-1">
+            <DollarSign className="h-5 w-5 text-purple-600" />
+            <span className="font-semibold text-gray-700">إجمالي المصاريف</span>
+          </div>
+          <span className="text-purple-700 text-xl font-bold">{totals.totalAmount.toLocaleString()} ج.م</span>
+        </div>
+      </div>
+
+      {/* نموذج الإدخال المحدث */}
+      {showForm && (
+        <div className="bg-white/90 backdrop-blur-sm p-8 rounded-3xl shadow-2xl print:hidden border border-white/20">
+          <div className="flex items-center gap-3 mb-6">
+            <div className="p-3 bg-gradient-to-br from-purple-600 to-purple-700 rounded-2xl shadow-lg">
+              <CreditCard className="h-6 w-6 text-white" />
+            </div>
+            <h2 className="text-2xl font-bold text-gray-800">
+              {editingId ? "تعديل المصروف" : "إضافة مصروف جديد"}
+            </h2>
+          </div>
+          
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <Receipt className="h-4 w-4 text-purple-600" />
+                  رقم الفاتورة
+                </label>
+                <input
+                  type="text"
+                  value={formData.invoiceNumber}
+                  onChange={(e) => setFormData({ ...formData, invoiceNumber: e.target.value })}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/90 backdrop-blur-sm shadow-sm transition-all duration-300"
+                  required
+                  placeholder="مثال: EXP-001"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <Calendar className="h-4 w-4 text-purple-600" />
+                  التاريخ
+                </label>
+                <input
+                  type="date"
+                  value={formData.date}
+                  onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/90 backdrop-blur-sm shadow-sm transition-all duration-300"
+                  required
+                />
+              </div>
+              
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <FileText className="h-4 w-4 text-purple-600" />
+                  البيان
+                </label>
+                <input
+                  type="text"
+                  value={formData.description}
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/90 backdrop-blur-sm shadow-sm transition-all duration-300"
+                  required
+                  placeholder="مثال: فاتورة كهرباء"
+                />
+              </div>
+              
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <User className="h-4 w-4 text-purple-600" />
+                  الصارف
+                </label>
+                <input
+                  type="text"
+                  value={formData.spender}
+                  onChange={(e) => setFormData({ ...formData, spender: e.target.value })}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/90 backdrop-blur-sm shadow-sm transition-all duration-300"
+                  required
+                  placeholder="اسم الشخص الذي دفع"
+                />
+              </div>
+              
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <DollarSign className="h-4 w-4 text-purple-600" />
+                  المبلغ (ج.م)
+                </label>
+                <input
+                  type="number"
+                  value={formData.amount}
+                  onChange={(e) => setFormData({ ...formData, amount: Number(e.target.value) })}
+                  className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent bg-white/90 backdrop-blur-sm shadow-sm transition-all duration-300"
+                  min="0"
+                  step="0.01"
+                  required
+                />
+              </div>
+            </div>
+            
+            <div className="flex gap-4">
+              <button
+                type="submit"
+                className="flex items-center gap-2 px-8 py-4 bg-gradient-to-r from-purple-600 to-purple-700 text-white rounded-xl hover:from-purple-700 hover:to-purple-800 transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105 font-semibold"
+              >
+                <CreditCard className="h-5 w-5" />
+                {editingId ? "تحديث المصروف" : "إضافة المصروف"}
+              </button>
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null);
+                    setFormData({
+                      invoiceNumber: "",
+                      date: new Date().toISOString().split('T')[0],
+                      description: "",
+                      spender: "",
+                      amount: 0,
+                    });
+                  }}
+                  className="flex items-center gap-2 px-8 py-4 bg-gradient-to-r from-gray-500 to-gray-600 text-white rounded-xl hover:from-gray-600 hover:to-gray-700 transition-all duration-300 shadow-lg hover:shadow-xl transform hover:scale-105 font-semibold"
+                >
+                  إلغاء
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* جدول المصاريف */}
+      <div className="bg-white/90 backdrop-blur-sm rounded-3xl shadow-2xl overflow-hidden print:shadow-none print:rounded-none border border-white/20 mb-8">
+  <div id="expenses-table" className="overflow-x-auto max-h-[60vh] overflow-y-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-gradient-to-r from-purple-50 to-purple-100 print:bg-gray-100">
+              <tr>
+                <th className="px-6 py-4 text-right font-bold text-gray-900 border-b border-gray-300 print:border-black sticky top-0 z-10 bg-purple-50/90">رقم الفاتورة</th>
+                <th className="px-6 py-4 text-right font-bold text-gray-900 border-b border-gray-300 print:border-black sticky top-0 z-10 bg-purple-50/90">التاريخ</th>
+                <th className="px-6 py-4 text-right font-bold text-gray-900 border-b border-gray-300 print:border-black sticky top-0 z-10 bg-purple-50/90">البيان</th>
+                <th className="px-6 py-4 text-right font-bold text-gray-900 border-b border-gray-300 print:border-black sticky top-0 z-10 bg-purple-50/90">الصارف</th>
+                <th className="px-6 py-4 text-right font-bold text-gray-900 border-b border-gray-300 print:border-black sticky top-0 z-10 bg-purple-50/90">المبلغ</th>
+                <th className="px-6 py-4 text-right font-bold text-gray-900 border-b border-gray-300 print:hidden sticky top-0 z-10 bg-purple-50/90">الإجراءات</th>
+              </tr>
+            </thead>
+            <tbody>
+              {expenses.map((expense, index: number) => (
+                <tr key={expense._id} className={`${index % 2 === 0 ? "bg-white/80" : "bg-gray-50/80 print:bg-gray-50"} hover:bg-purple-50/50 transition-colors duration-200`}>
+                  <td className="px-6 py-4 border-b border-gray-200 print:border-black font-semibold text-gray-900"><div className="transform translate-x-2">{expense.invoiceNumber}</div></td>
+                  <td className="px-6 py-4 border-b border-gray-200 print:border-black text-gray-700"><div className="transform translate-x-2">{expense.date}</div></td>
+                  <td className="px-6 py-4 border-b border-gray-200 print:border-black text-gray-700"><div className="transform translate-x-2">{expense.description}</div></td>
+                  <td className="px-6 py-4 border-b border-gray-200 print:border-black font-semibold text-purple-700 print:text-gray-700"><div className="transform translate-x-2">{expense.spender}</div></td>
+                  <td className="px-6 py-4 border-b border-gray-200 print:border-black text-purple-600 font-bold"><div className="transform translate-x-2">{expense.amount.toLocaleString()} ج.م</div></td>
+                  <td className="px-6 py-4 border-b border-gray-200 print:hidden">
+                    <div className="relative">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setOpenMenuId(openMenuId === expense._id ? null : expense._id); }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        type="button"
+                        className={`p-2 rounded-xl transition-transform duration-150 transform shadow-sm ${openMenuId === expense._id ? 'bg-blue-100 scale-105 text-blue-700' : 'bg-blue-100 text-blue-600 hover:bg-blue-200'}`}
+                        aria-expanded={openMenuId === expense._id}
+                        aria-haspopup="true"
+                        title="إجراءات"
+                      >
+                        <MoreVertical className="h-5 w-5" />
+                      </button>
+
+                      {openMenuId === expense._id && (
+                        <div onClick={(e) => e.stopPropagation()} className="absolute right-0 mt-2 w-36 bg-white rounded-md shadow-lg ring-1 ring-black ring-opacity-5 z-50 transition transform duration-150 ease-out" style={{ transformOrigin: 'top right' }}>
+                          <div className="py-1 flex flex-col">
+                            <button onClick={() => { handleEdit(expense); setOpenMenuId(null); }} aria-label="تعديل" className={`${actionBtnClass} text-gray-700 hover:bg-gray-100`}>
+                              <div className="flex items-center justify-end gap-2">
+                                <Edit3 className="h-4 w-4" />
+                                <span className="text-sm">تعديل</span>
+                              </div>
+                            </button>
+                            <button onClick={() => { if (confirm('هل أنت متأكد من حذف هذا المصروف؟')) { void handleDelete(expense._id); setOpenMenuId(null); } }} aria-label="حذف" className={`${actionBtnClass} text-red-600 hover:bg-gray-100`}>
+                              <div className="flex items-center justify-end gap-2">
+                                <Trash2 className="h-4 w-4" />
+                                <span className="text-sm text-red-600">حذف</span>
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              
+              {/* صف الإجمالي */}
+              {expenses.length > 0 && (
+                <tr className="bg-gradient-to-r from-purple-100 to-purple-200 font-bold print:bg-gray-200">
+                  <td colSpan={4} className="px-6 py-4 text-right border-t-2 border-purple-300 print:border-black text-gray-900 font-bold">
+                    الإجمالي
+                  </td>
+                  <td className="px-6 py-4 text-purple-600 border-t-2 border-purple-300 print:border-black font-bold">
+                    {totals.totalAmount.toLocaleString()} ج.م
+                  </td>
+                  <td className="border-t-2 border-purple-300 print:border-black print:hidden"></td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          
+          {expenses.length === 0 && (
+            <div className="text-center py-16 text-gray-500">
+              <CreditCard className="h-16 w-16 text-gray-300 mx-auto mb-4" />
+              <p className="text-lg font-medium">
+                {searchTerm ? "لا توجد نتائج للبحث المحدد" : "لا توجد مصاريف بعد"}
+              </p>
+              <p className="text-sm text-gray-400 mt-2">
+                اضغط على "إضافة مصروف جديد" أو "استيراد من Excel" للبدء
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* نافذة استيراد Excel */}
+      {showImport && (
+        <ExcelImport 
+          onClose={() => setShowImport(false)} 
+          type="expenses"
+        />
+      )}
+    </div>
+  );
+}
